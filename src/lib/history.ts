@@ -16,11 +16,11 @@ export interface EventRecord {
   'Humidity (%)': number;
   Flame: 'Yes' | 'No';
   'Threat Level': ThreatLevel;
-  'Data Source': 'Simulated';
+  'Data Source': string;
 }
 
-export function sensorSignature(readings: SensorReadings, level: ThreatLevel): string {
-  return [readings.gas, readings.temperature, readings.humidity, readings.flame, level].join('|');
+export function sensorSignature(readings: SensorReadings, level: ThreatLevel, source = 'Simulated'): string {
+  return [readings.gas, readings.temperature, readings.humidity, readings.flame, level, source].join('|');
 }
 
 export function localTimestamp(date = new Date()): string {
@@ -28,7 +28,12 @@ export function localTimestamp(date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export function createEvent(readings: SensorReadings, level: ThreatLevel, date = new Date()): EventRecord {
+export function createEvent(
+  readings: SensorReadings,
+  level: ThreatLevel,
+  source = 'Simulated',
+  date = new Date(),
+): EventRecord {
   return {
     Timestamp: localTimestamp(date),
     Gas: readings.gas,
@@ -36,7 +41,7 @@ export function createEvent(readings: SensorReadings, level: ThreatLevel, date =
     'Humidity (%)': readings.humidity,
     Flame: readings.flame ? 'Yes' : 'No',
     'Threat Level': level,
-    'Data Source': 'Simulated',
+    'Data Source': source,
   };
 }
 

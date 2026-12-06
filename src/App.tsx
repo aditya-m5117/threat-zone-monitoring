@@ -98,25 +98,53 @@ export default function App() {
   const [readings, setReadings] = useState<SensorReadings>(DEFAULT_READINGS);
   const [latitude, setLatitude] = useState(DEFAULT_LOCATION.latitude);
   const [longitude, setLongitude] = useState(DEFAULT_LOCATION.longitude);
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [dhtSourceActive, setDhtSourceActive] = useState(false);
   const level = classifyThreat(readings.gas, readings.temperature, readings.flame);
+  const eventSource = dhtSourceActive
+    ? `${serialConnected ? 'DHT11 over USB' : 'Last DHT11 sample'} + simulated gas/flame`
+    : 'Simulated';
   const [events, setEvents] = useState<EventRecord[]>([]);
   const lastSignatureRef = useRef<string | null>(null);
   const levelCopy = LEVEL_COPY[level];
   const LevelIcon = levelCopy.icon;
 
   useEffect(() => {
-    const signature = sensorSignature(readings, level);
+    const signature = sensorSignature(readings, level, eventSource);
     if (signature === lastSignatureRef.current) return;
     lastSignatureRef.current = signature;
-    setEvents((previous) => [...previous, createEvent(readings, level)].slice(-MAX_HISTORY));
-  }, [readings, level]);
+    setEvents((previous) => [...previous, createEvent(readings, level, eventSource)].slice(-MAX_HISTORY));
+  }, [readings, level, eventSource]);
 
   function updateReading(key: SensorKey, value: number | boolean) {
     if (key === 'flame') {
       setReadings((previous) => ({ ...previous, flame: Boolean(value) }));
       return;
     }
+    if (key === 'temperature' || key === 'humidity') {
+      setDhtSourceActive(false);
+      setReadings((previous) => ({
+        ...previous,
+        temperature: key === 'temperature' ? Number(value) : DEFAULT_READINGS.temperature,
+        humidity: key === 'humidity' ? Number(value) : DEFAULT_READINGS.humidity,
+      }));
+      return;
+    }
     setReadings((previous) => ({ ...previous, [key]: Number(value) }));
+  }
+
+  function updateDhtReading({ temperature, humidity }: { temperature: number; humidity: number }) {
+    setReadings((previous) => ({ ...previous, temperature, humidity }));
+    setDhtSourceActive(true);
+  }
+
+  function useSimulatedDhtReadings() {
+    setDhtSourceActive(false);
+    setReadings((previous) => ({
+      ...previous,
+      temperature: DEFAULT_READINGS.temperature,
+      humidity: DEFAULT_READINGS.humidity,
+    }));
   }
 
   function updateCoordinate(key: 'latitude' | 'longitude', value: number) {
@@ -126,14 +154,22 @@ export default function App() {
 
   function clearHistory() {
     setEvents([]);
-    lastSignatureRef.current = sensorSignature(readings, level);
+    lastSignatureRef.current = sensorSignature(readings, level, eventSource);
   }
 
   const mediumMessage = level === 'LOW'
-    ? 'Every reading is below the demonstration thresholds.'
+    ? 'Current readings are below the demonstration thresholds.'
     : level === 'MEDIUM'
-      ? 'One or more simulated readings crossed a medium threshold.'
-      : 'A simulated flame or high threshold is present.';
+      ? 'One or more readings crossed a medium demonstration threshold.'
+      : 'A flame signal or high demonstration threshold is present.';
+  const inputModeLabel = serialConnected
+    ? 'ESP32 · USB'
+    : dhtSourceActive
+      ? 'LAST ESP32 SAMPLE'
+      : 'SIMULATION MODE';
+  const sensorContext = dhtSourceActive
+    ? `${serialConnected ? 'DHT11 readings are arriving over USB' : 'Showing the last DHT11 reading'}; gas and flame remain simulated.`
+    : 'All sensor values are simulated.';
 
   return (
     <div className="app-shell">
@@ -155,7 +191,10 @@ export default function App() {
         <div className="sidebar-spacer" />
         <div className="sidebar-status-card">
           <div className="status-card-icon"><SlidersHorizontal size={15} /></div>
-          <div><strong>Simulation mode</strong><span>Hardware not connected</span></div>
+          <div>
+            <strong>{serialConnected ? 'ESP32 connected' : dhtSourceActive ? 'Last ESP32 sample' : 'Simulation mode'}</strong>
+            <span>{serialConnected ? 'DHT11 over USB' : dhtSourceActive ? 'Sensor is disconnected' : 'Hardware not connected'}</span>
+          </div>
           <span className="status-online-dot" />
         </div>
         <div className="sidebar-version"><span>PROTOTYPE</span><span>v2.0</span></div>
@@ -165,7 +204,7 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-path"><span>THREAT / ZONE</span><span className="path-slash">/</span> LIVE DASHBOARD</div>
           <div className="topbar-right">
-            <span className="simulation-pill"><span /> SIMULATION MODE</span>
+            <span className="simulation-pill"><span /> {inputModeLabel}</span>
             <span className="topbar-coordinate"><MapPin size={13} /> {latitude.toFixed(4)}, {longitude.toFixed(4)}</span>
           </div>
         </header>
@@ -175,8 +214,8 @@ export default function App() {
             <div className="hero-content">
               <div className="eyebrow hero-eyebrow"><span className="eyebrow-dot" /> MULTIDISCIPLINARY PROJECT <span className="eyebrow-divider">/</span> SOFTWARE PROTOTYPE V2</div>
               <h1>Threat-zone<br /><span>monitoring.</span></h1>
-              <p>Spatial context for simulated sensor conditions.</p>
-              <div className="hero-meta"><span><CircleDot size={13} /> LIVE SIMULATION</span><span>LOCAL SESSION · NO HARDWARE</span></div>
+              <p>Spatial context for {dhtSourceActive ? 'DHT11 and simulated sensor conditions' : 'simulated sensor conditions'}.</p>
+              <div className="hero-meta"><span><CircleDot size={13} /> {serialConnected ? 'LIVE DHT11 INPUT' : 'LOCAL SESSION'}</span><span>{dhtSourceActive ? 'GAS / FLAME SIMULATED' : 'SIMULATION · NO HARDWARE'}</span></div>
             </div>
             <div className={`hero-readout level-${level.toLowerCase()}`}>
               <div className="readout-topline"><span>CLASSIFICATION</span><span className="readout-beacon" /></div>
@@ -188,14 +227,17 @@ export default function App() {
 
           <div className="simulation-disclaimer" role="note">
             <span className="disclaimer-icon"><ShieldAlert size={15} /></span>
-            <p><strong>SIMULATION MODE</strong><span>Sensor values and hazard zones are illustrative. These thresholds are not validated real-world safety limits.</span></p>
+            <p>
+              <strong>{dhtSourceActive ? (serialConnected ? 'MIXED INPUT MODE' : 'LAST DHT11 SAMPLE') : 'SIMULATION MODE'}</strong>
+              <span>{sensorContext} Thresholds and hazard zones are illustrative, not validated real-world safety limits.</span>
+            </p>
             <span className="disclaimer-tag">PROTOTYPE ONLY</span>
           </div>
 
-          <section className="metrics-grid" aria-label="Current simulated sensor readings">
-            <MetricCard label="Gas reading" value={String(readings.gas)} unit="AU" note="Arbitrary units" icon={Gauge} tone="gas" />
-            <MetricCard label="Temperature" value={String(readings.temperature)} unit="°C" note={`Medium at ${TEMP_MEDIUM_THRESHOLD}° · high at ${TEMP_HIGH_THRESHOLD}°`} icon={Thermometer} tone="temperature" />
-            <MetricCard label="Humidity" value={String(readings.humidity)} unit="%" note="Displayed, not classified" icon={Droplets} tone="humidity" />
+          <section className="metrics-grid" aria-label="Current sensor readings">
+            <MetricCard label="Gas reading" value={String(readings.gas)} unit="AU" note="Simulated · arbitrary units" icon={Gauge} tone="gas" />
+            <MetricCard label="Temperature" value={String(readings.temperature)} unit="°C" note={dhtSourceActive ? (serialConnected ? 'DHT11 via USB' : 'Last DHT11 sample') : `Simulated · medium ${TEMP_MEDIUM_THRESHOLD}° · high ${TEMP_HIGH_THRESHOLD}°`} icon={Thermometer} tone="temperature" />
+            <MetricCard label="Humidity" value={String(readings.humidity)} unit="%" note={dhtSourceActive ? (serialConnected ? 'DHT11 via USB · display only' : 'Last DHT11 sample · display only') : 'Simulated · not classified'} icon={Droplets} tone="humidity" />
             <MetricCard label="Threat level" value={level} note={levelCopy.short} icon={LevelIcon} tone={`threat-${level.toLowerCase()}`} />
           </section>
 
@@ -208,10 +250,15 @@ export default function App() {
             <ThreatMap latitude={latitude} longitude={longitude} level={level} />
             <SensorConsole
               readings={readings}
+              serialConnected={serialConnected}
+              dhtSourceActive={dhtSourceActive}
               latitude={latitude}
               longitude={longitude}
               level={level}
               onReadingChange={updateReading}
+              onDhtReading={updateDhtReading}
+              onSerialConnectionChange={setSerialConnected}
+              onUseSimulation={useSimulatedDhtReadings}
               onCoordinateChange={updateCoordinate}
               onResetLocation={() => {
                 setLatitude(DEFAULT_LOCATION.latitude);
@@ -253,7 +300,7 @@ export default function App() {
                 events={events}
               />
             </div>
-            <p className="section-footnote">Charts show recorded simulated input changes only; they do not represent continuous sensor sampling.</p>
+            <p className="section-footnote">{dhtSourceActive ? 'Temperature and humidity changes come from the DHT11 stream; gas and flame inputs remain simulated. Readings are input-driven, not a safety system.' : 'Charts show recorded simulated input changes only; they do not represent continuous sensor sampling.'}</p>
           </section>
 
           <section className="content-section" id="history" aria-labelledby="history-section-title">
@@ -275,13 +322,13 @@ export default function App() {
           <section className="content-section status-section" id="status" aria-labelledby="status-title">
             <div className="section-title-row">
               <div><span className="eyebrow"><Radio size={13} /> CONNECTIVITY</span><h2 id="status-title">System status</h2></div>
-              <span className="section-side-note">Hardware integration not configured</span>
+              <span className="section-side-note">{serialConnected ? 'DHT11 connected by USB · gas/flame simulated' : 'LoRa integration not configured'}</span>
             </div>
             <div className="hardware-grid">
               <article className="panel hardware-card">
                 <span className="hardware-icon"><Cpu size={17} /></span>
-                <div className="hardware-copy"><span>HARDWARE NODE</span><strong>ESP32</strong><small><span className="hardware-dot" /> Not connected</small></div>
-                <WifiOff size={15} className="hardware-offline-icon" />
+                <div className="hardware-copy"><span>HARDWARE NODE</span><strong>ESP32</strong><small><span className="hardware-dot" /> {serialConnected ? 'Connected by USB' : dhtSourceActive ? 'Disconnected · last sample shown' : 'Not connected'}</small></div>
+                {!serialConnected && <WifiOff size={15} className="hardware-offline-icon" />}
               </article>
               <article className="panel hardware-card">
                 <span className="hardware-icon"><Radio size={17} /></span>
@@ -290,8 +337,8 @@ export default function App() {
               </article>
               <article className="panel hardware-card">
                 <span className="hardware-icon"><Activity size={17} /></span>
-                <div className="hardware-copy"><span>DATA INPUT</span><strong>Sensor source</strong><small className="simulated-source"><span className="hardware-dot" /> Simulated data</small></div>
-                <span className="simulated-tag">SIM</span>
+                <div className="hardware-copy"><span>DATA INPUT</span><strong>Sensor source</strong><small className="simulated-source"><span className="hardware-dot" /> {dhtSourceActive ? 'DHT11 + simulated gas/flame' : 'Simulated data'}</small></div>
+                <span className="simulated-tag">{dhtSourceActive ? 'MIXED' : 'SIM'}</span>
               </article>
             </div>
           </section>

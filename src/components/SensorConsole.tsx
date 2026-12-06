@@ -1,6 +1,7 @@
 import { Crosshair, Droplets, Flame, Gauge, MapPin, RotateCcw, Thermometer } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { SensorKey, SensorReadings } from '../lib/history';
+import SerialConnection from './SerialConnection';
 import {
   GAS_HIGH_THRESHOLD,
   GAS_MEDIUM_THRESHOLD,
@@ -11,10 +12,15 @@ import {
 
 interface SensorConsoleProps {
   readings: SensorReadings;
+  serialConnected: boolean;
+  dhtSourceActive: boolean;
   latitude: number;
   longitude: number;
   level: ThreatLevel;
   onReadingChange: (key: SensorKey, value: number | boolean) => void;
+  onDhtReading: (reading: { temperature: number; humidity: number }) => void;
+  onSerialConnectionChange: (connected: boolean) => void;
+  onUseSimulation: () => void;
   onCoordinateChange: (key: 'latitude' | 'longitude', value: number) => void;
   onResetLocation: () => void;
 }
@@ -27,12 +33,13 @@ interface RangeControlProps {
   min: number;
   max: number;
   note: string;
+  disabled?: boolean;
   icon: typeof Gauge;
   tone: string;
   onChange: (value: number) => void;
 }
 
-function RangeControl({ id, label, value, unit, min, max, note, icon: Icon, tone, onChange }: RangeControlProps) {
+function RangeControl({ id, label, value, unit, min, max, note, icon: Icon, tone, onChange, disabled = false }: RangeControlProps) {
   const progress = ((value - min) / (max - min)) * 100;
   return (
     <div className={`range-control sensor-${tone}`}>
@@ -47,6 +54,7 @@ function RangeControl({ id, label, value, unit, min, max, note, icon: Icon, tone
         max={max}
         step="1"
         value={value}
+        disabled={disabled}
         style={{ '--range-progress': `${progress}%` } as CSSProperties}
         onChange={(event) => onChange(Number(event.currentTarget.value))}
         aria-label={`${label}: ${value} ${unit}`}
@@ -65,10 +73,15 @@ function coordinateValue(raw: string): number | null {
 
 export default function SensorConsole({
   readings,
+  serialConnected,
+  dhtSourceActive,
   latitude,
   longitude,
   level,
   onReadingChange,
+  onDhtReading,
+  onSerialConnectionChange,
+  onUseSimulation,
   onCoordinateChange,
   onResetLocation,
 }: SensorConsoleProps) {
@@ -81,7 +94,14 @@ export default function SensorConsole({
         </div>
         <span className="console-live-dot" aria-hidden="true" />
       </div>
-      <p className="console-intro">Adjust simulated readings to see the threat field respond.</p>
+      <p className="console-intro">
+        {serialConnected
+          ? 'Temperature and humidity are coming from the DHT11. Gas and flame remain simulated.'
+          : dhtSourceActive
+            ? 'Showing the last DHT11 sample. Connect the ESP32 for live updates or switch back to simulation.'
+            : 'Adjust simulated readings or connect the ESP32 DHT11 over USB.'}
+      </p>
+      <SerialConnection onReading={onDhtReading} onConnectionChange={onSerialConnectionChange} />
 
       <div className="coordinate-section">
         <div className="subsection-head">
@@ -126,7 +146,7 @@ export default function SensorConsole({
       </div>
 
       <div className="console-divider" />
-      <div className="subsection-head readings-head"><span><Gauge size={14} /> SIMULATED READINGS</span><span className="input-count">04 INPUTS</span></div>
+      <div className="subsection-head readings-head"><span><Gauge size={14} /> {dhtSourceActive ? 'MIXED SENSOR INPUTS' : 'SIMULATED READINGS'}</span><span className="input-count">04 INPUTS</span></div>
       <div className="range-list">
         <RangeControl
           id="gas-reading"
@@ -147,7 +167,8 @@ export default function SensorConsole({
           unit="°C"
           min={0}
           max={100}
-          note="Demonstration sensor value"
+          note={serialConnected ? 'Live DHT11 reading over USB' : dhtSourceActive ? 'Last DHT11 sample' : 'Demonstration sensor value'}
+          disabled={serialConnected}
           icon={Thermometer}
           tone="temperature"
           onChange={(value) => onReadingChange('temperature', value)}
@@ -159,12 +180,19 @@ export default function SensorConsole({
           unit="%"
           min={0}
           max={100}
-          note="Displayed only—not used for classification"
+          note={serialConnected ? 'Live DHT11 reading · not used for classification' : 'Displayed only—not used for classification'}
+          disabled={serialConnected}
           icon={Droplets}
           tone="humidity"
           onChange={(value) => onReadingChange('humidity', value)}
         />
       </div>
+
+      {dhtSourceActive && !serialConnected && (
+        <button type="button" className="button-quiet simulation-source-action" onClick={onUseSimulation}>
+          Switch temperature and humidity to simulation
+        </button>
+      )}
 
       <label className={`flame-control ${readings.flame ? 'flame-active' : ''}`}>
         <span className="flame-icon"><Flame size={17} /></span>
