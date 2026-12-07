@@ -8,6 +8,7 @@ interface SerialPortLike {
 
 interface WebSerialApi {
   requestPort(): Promise<SerialPortLike>;
+  getPorts?(): Promise<SerialPortLike[]>;
 }
 
 type NavigatorWithSerial = Navigator & { serial?: WebSerialApi };
@@ -52,24 +53,13 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const portRef = useRef<SerialPortLike | null>(null);
   const stopRequestedRef = useRef(false);
+  const callbacksRef = useRef({ onReading, onConnectionChange });
+  callbacksRef.current = { onReading, onConnectionChange };
   const serialSupported = Boolean((navigator as NavigatorWithSerial).serial);
 
-  async function connect() {
-    const serial = (navigator as NavigatorWithSerial).serial;
-    if (!serial) {
-      setError('Web Serial is unavailable. Open this page in Chrome or Edge over HTTPS or localhost.');
-      return;
-    }
-
-    setError('');
-    setConnecting(true);
-    stopRequestedRef.current = false;
-    let port: SerialPortLike | null = null;
-
+  async function streamPort(port: SerialPortLike) {
+    portRef.current = port;
     try {
-      // Keep this request directly in the button action so the browser can show its port picker.
-      port = await serial.requestPort();
-      portRef.current = port;
       await port.open({ baudRate: 115200 });
 
       if (!port.readable) throw new Error('The selected serial port is not readable.');
@@ -77,7 +67,7 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
       readerRef.current = reader;
       setConnected(true);
       setConnecting(false);
-      onConnectionChange(true);
+      callbacksRef.current.onConnectionChange(true);
 
       const decoder = new TextDecoder();
       let buffer = '';
@@ -97,7 +87,7 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
               setLastReading(reading);
               setLastReadTime(new Date().toLocaleTimeString());
               setError('');
-              onReading(reading);
+              callbacksRef.current.onReading(reading);
             } else if (/error/i.test(line)) {
               setError('The ESP32 reported a sensor read error. Check the DHT11 connection.');
             }
@@ -136,7 +126,29 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
 
       setConnected(false);
       setConnecting(false);
-      onConnectionChange(false);
+      callbacksRef.current.onConnectionChange(false);
+    }
+  }
+
+  async function connect() {
+    const serial = (navigator as NavigatorWithSerial).serial;
+    if (!serial) {
+      setError('Web Serial is unavailable. Open this page in Chrome or Edge over HTTPS or localhost.');
+      return;
+    }
+
+    setError('');
+    setConnecting(true);
+    stopRequestedRef.current = false;
+
+    try {
+      // Keep this request directly in the button action so the browser can show its port picker.
+      const port = await serial.requestPort();
+      await streamPort(port);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'Could not open the ESP32 serial port.';
+      setError(message);
+      setConnecting(false);
     }
   }
 
@@ -149,9 +161,32 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
     }
   }
 
-  useEffect(() => () => {
-    stopRequestedRef.current = true;
-    void readerRef.current?.cancel().catch(() => undefined);
+  useEffect(() => {
+    let cancelled = false;
+    const serial = (navigator as NavigatorWithSerial).serial;
+
+    async function reconnectAuthorizedPort() {
+      if (!serial?.getPorts) return;
+
+      try {
+        const ports = await serial.getPorts();
+        // Auto-select only when this origin has exactly one previously approved device.
+        if (cancelled || ports.length !== 1) return;
+        setError('');
+        setConnecting(true);
+        stopRequestedRef.current = false;
+        void streamPort(ports[0]);
+      } catch {
+        if (!cancelled) setError('Could not reconnect automatically. Click Connect ESP32 to select the device.');
+      }
+    }
+
+    void reconnectAuthorizedPort();
+    return () => {
+      cancelled = true;
+      stopRequestedRef.current = true;
+      void readerRef.current?.cancel().catch(() => undefined);
+    };
   }, []);
 
   return (
