@@ -15,6 +15,7 @@ interface TrendChartProps {
   max: number;
   unit: string;
   events: readonly EventRecord[];
+  samples?: readonly EventRecord[];
   thresholds?: ThresholdLine[];
 }
 
@@ -26,9 +27,11 @@ function timeOf(timestamp: string): string {
   return timestamp.split(' ')[1]?.slice(0, 5) ?? timestamp;
 }
 
-export default function TrendChart({ title, subtitle, metric, max, unit, events, thresholds = [] }: TrendChartProps) {
+export default function TrendChart({ title, subtitle, metric, max, unit, events, samples, thresholds = [] }: TrendChartProps) {
   const gradientId = useId().replaceAll(':', '');
-  const data = events.map((event) => ({
+  const series = samples ?? events;
+  const isSampleSeries = samples !== undefined;
+  const data = series.map((event) => ({
     value: event[metric] as number,
     timestamp: event.Timestamp,
   }));
@@ -60,10 +63,10 @@ export default function TrendChart({ title, subtitle, metric, max, unit, events,
       </div>
 
       {points.length === 0 ? (
-        <div className="chart-empty">Change a simulated sensor input to begin a trend.</div>
+        <div className="chart-empty">{isSampleSeries ? 'Waiting for live DHT11 readings.' : 'Change a simulated sensor input to begin a trend.'}</div>
       ) : (
         <div className="chart-canvas">
-          <svg viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} role="img" aria-label={`${title} trend from ${points.length} recorded sensor changes`}>
+          <svg viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} role="img" aria-label={`${title} trend from ${points.length} recorded ${isSampleSeries ? 'sensor readings' : 'sensor changes'}`}>
             <defs>
               <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0%" stopColor="#d3ff6b" stopOpacity="0.22" />
@@ -104,8 +107,8 @@ export default function TrendChart({ title, subtitle, metric, max, unit, events,
         </div>
       )}
       <div className="chart-footer">
-        <span>{points.length} recorded {points.length === 1 ? 'change' : 'changes'}</span>
-        <span>Local time · input changes only</span>
+        <span>{points.length} recorded {isSampleSeries ? (points.length === 1 ? 'reading' : 'readings') : (points.length === 1 ? 'change' : 'changes')}</span>
+        <span>{isSampleSeries ? 'Live ESP32 · DHT11' : 'Local time · input changes only'}</span>
       </div>
     </article>
   );
