@@ -24,14 +24,22 @@ interface SerialConnectionProps {
 
 function parseDhtCsv(line: string): DhtReading | null {
   const fields = line.split(',').map((field) => field.trim());
-  if (fields.length !== 3 || fields[0]?.toLowerCase() === 'time_ms') return null;
+  if (fields.length >= 3 && fields[0]?.toLowerCase() === 'time_ms') return null;
 
-  const timestamp = Number(fields[0]);
-  const temperature = Number(fields[1]);
-  const humidity = Number(fields[2]);
-  if (!Number.isFinite(timestamp) || !Number.isFinite(temperature) || !Number.isFinite(humidity)) return null;
-  if (humidity < 0 || humidity > 100) return null;
+  if (fields.length >= 3) {
+    const timestamp = Number(fields[0]);
+    const temperature = Number(fields[1]);
+    const humidity = Number(fields[2]);
+    if (Number.isFinite(timestamp) && Number.isFinite(temperature) && Number.isFinite(humidity) && humidity >= 0 && humidity <= 100) {
+      return { temperature, humidity };
+    }
+  }
 
+  const labeled = line.match(/temperature\s*:\s*(-?\d+(?:\.\d+)?).*humidity\s*:\s*(\d+(?:\.\d+)?)/i);
+  if (!labeled) return null;
+  const temperature = Number(labeled[1]);
+  const humidity = Number(labeled[2]);
+  if (!Number.isFinite(temperature) || !Number.isFinite(humidity) || humidity < 0 || humidity > 100) return null;
   return { temperature, humidity };
 }
 
@@ -99,7 +107,14 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
     } catch (caught) {
       if (!stopRequestedRef.current) {
         const message = caught instanceof Error ? caught.message : 'Could not read the ESP32 serial stream.';
-        setError(message === 'No port selected.' ? 'No serial port was selected.' : message);
+        const errorName = caught instanceof DOMException ? caught.name : '';
+        if (errorName === 'NotFoundError' || message === 'No port selected.') {
+          setError('No serial port was selected.');
+        } else if (/device has been lost|device was disconnected|networkerror/i.test(message)) {
+          setError('ESP32 disconnected. Reconnect the USB cable, then click Connect ESP32.');
+        } else {
+          setError(message);
+        }
       }
     } finally {
       const reader = readerRef.current;
@@ -154,7 +169,7 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
           {connecting ? 'Connecting…' : connected ? 'Disconnect' : 'Connect ESP32'}
         </button>
       </div>
-      <p className="serial-control-note">Close Arduino Serial Monitor before connecting. Gas and flame remain simulated.</p>
+      <p className="serial-control-note">Close Arduino Serial Monitor before connecting. Keep the sketch running at 115200 baud.</p>
       {lastReading && (
         <p className="serial-reading-note">
           Last row {lastReadTime}: {lastReading.temperature.toFixed(2)}°C · {lastReading.humidity.toFixed(2)}% RH
