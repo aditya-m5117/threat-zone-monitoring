@@ -76,6 +76,7 @@ export default function SerialConnection({ onReading, onConnectionChange }: Seri
       const reader = port.readable.getReader();
       readerRef.current = reader;
       setConnected(true);
+      setConnecting(false);
       onConnectionChange(true);
 
       const decoder = new TextDecoder();
